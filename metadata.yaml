@@ -1,0 +1,17 @@
+name: astrbot_plugin_dancebattle
+display_name: 舞小战 · 舞战纪查询
+short_desc: 舞战纪查分：个人信息图、最近战绩、全国榜，手机号登录
+desc: 舞小战（舞战纪查询）：手机号验证码登录、个人信息图、最近战绩、全国总榜、曲库检索。第三方非官方工具，与舞战纪官方无关联。
+author: chic洛因
+version: 0.1.0
+license: PolyForm-Noncommercial-1.0.0
+repo: https://github.com/chicluo/astrbot_plugin_dancebattle
+category: game
+astrbot_version: ">=4.10.0"
+support_platforms:
+  - aiocqhttp
+  - qq_official
+tags:
+  - 舞战纪
+  - 音游
+  - 查分

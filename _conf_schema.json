@@ -1,0 +1,42 @@
+{
+  "owner_qq": {
+    "description": "机器人主人 QQ（登录、调试类指令仅主人可用）",
+    "type": "string",
+    "default": ""
+  },
+  "allowed_groups": {
+    "description": "允许使用的群标识，* 表示全部；aiocqhttp 填真实群号，qq_official 填 group_openid",
+    "type": "string",
+    "default": "*"
+  },
+  "allow_private": {
+    "description": "允许好友私聊使用（仅 aiocqhttp 有效）",
+    "type": "bool",
+    "default": true
+  },
+  "login_admin_only": {
+    "description": "只允许主人发起登录",
+    "type": "bool",
+    "default": false
+  },
+  "api_base": {
+    "description": "API 根地址（一般不用改）",
+    "type": "string",
+    "default": "https://message.shenghuayule.com"
+  },
+  "app_version": {
+    "description": "登录时上报的 appVersion，留空则不上报该参数",
+    "type": "string",
+    "default": ""
+  },
+  "request_timeout": {
+    "description": "单次 HTTP 请求超时秒数",
+    "type": "int",
+    "default": 20
+  },
+  "cooldown_seconds": {
+    "description": "同一用户两次查询的最小间隔秒数",
+    "type": "int",
+    "default": 10
+  }
+}

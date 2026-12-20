@@ -1,0 +1,4 @@
+# 依赖全部由 AstrBot 本体提供（3.10+ 环境实测）：
+#   aiohttp  —— HTTP 客户端
+#   pillow   —— 个人信息图渲染
+# 因此本插件不需要额外安装依赖。若你的环境缺 Pillow，手动 pip install pillow。
