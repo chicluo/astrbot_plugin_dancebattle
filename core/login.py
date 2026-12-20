@@ -56,11 +56,38 @@ class LoginManager:
     def cancel(self, origin: str) -> None:
         self._pending.pop(origin, None)
 
-    async def begin(self, origin: str, phone: str) -> bytes:
-        """第一步：拉图形码，返回 PNG 字节。"""
+    async def begin(self, origin: str, phone: str, use_captcha: bool = False) -> bytes | None:
+        """第一步。
+
+        默认**跳过图形码**直接发短信：实测 ``/user/resendCode`` 不校验图形码前置，
+        返回 ``{"code":0}`` 就算发出去。这一步能省掉一次来回，体验接近小程序。
+
+        ``use_captcha=True`` 才会走官方 App 的三段式（拉图形码 → 校验 → 发短信），
+        留给「直接发短信被风控拦下」时兜底。
+
+        返回 PNG 字节表示「接下来要你回图形码」，返回 ``None`` 表示短信已发出。
+        """
         phone = (phone or "").strip()
         if not phone.isdigit() or not (5 <= len(phone) <= 20):
             raise ApiError("手机号看着不对，发 /战纪登录 <手机号> 再来一次")
+
+        if not use_captcha:
+            try:
+                data = await self._client.request(
+                    "/user/resendCode", query={"phone": phone}
+                )
+                if data.get("code") in (0, 1) or "data" in data:
+                    self._pending[origin] = {
+                        "phone": phone,
+                        "stage": STAGE_SMS,
+                        "ts": time.time(),
+                    }
+                    return None
+                raise ApiError(str(data.get("msg") or "短信发送失败"))
+            except ApiError:
+                # 直接发被拦（触发风控或接口改了）→ 回退图形码流程
+                pass
+
         data = await self._client.request("/user/getCaptcha", query={"phone": phone})
         raw = data.get("data")
         if not isinstance(raw, str) or not raw:

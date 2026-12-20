@@ -99,8 +99,9 @@ class Service:
         )
 
     # ------------------------------------------------------------ 登录
-    async def begin_login(self, origin: str, phone: str) -> bytes:
-        return await self._login.begin(origin, phone)
+    async def begin_login(self, origin: str, phone: str, use_captcha: bool = False):
+        """返回 PNG 字节 = 还需要图形码；返回 None = 短信已发出。"""
+        return await self._login.begin(origin, phone, use_captcha=use_captcha)
 
     async def submit_captcha(self, origin: str, code: str) -> None:
         await self._login.verify_captcha(origin, code)

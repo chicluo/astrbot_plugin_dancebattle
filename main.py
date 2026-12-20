@@ -118,14 +118,20 @@ class DanceBattle(star.Star):
         phone = args[0] if args else ""
         if not phone:
             yield event.plain_result(
-                "用法：/战纪登录 <手机号>\n接着我会发图形码，你回 /战纪验证码 四位。"
+                "用法：/战纪登录 <手机号>\n"
+                "默认直接发短信，你回 /战纪短信码 四位就完事。\n"
+                "要是不行，再发 /战纪登录 <手机号> captcha 走图形码。"
             )
             return
+        use_captcha = any(a.lower() in ("captcha", "图形码") for a in args[1:])
         origin = self._origin(event)
         try:
-            blob = await self.service.begin_login(origin, phone)
+            blob = await self.service.begin_login(origin, phone, use_captcha=use_captcha)
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"拉图形码失败：{exc}")
+            yield event.plain_result(f"发短信失败：{exc}")
+            return
+        if blob is None:
+            yield event.plain_result("短信已发出，回 /战纪短信码 四位。")
             return
         out = self.data_dir / "tmp" / f"captcha_{abs(hash(origin)) % 10000:04d}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
