@@ -145,20 +145,21 @@ class DanceBattle(star.Star):
         reused = False
 
         if typed:
-            # 手机号只允许在私聊里输：群里发一次就会留在日志里
+            # 手机号只允许在私聊里输：群里发一次就会永远留在日志里
             if in_group:
                 yield event.plain_result(
                     "首次登录请私聊我——手机号和验证码发群里等于把账号送人。\n"
-                    "私聊登录过一次之后，在这个群里只发 /战纪登录 就能复用。"
+                    "私聊登录过一次之后，群里只发 /战纪登录 就能复用。"
                 )
                 return
             phone = typed
+            source = "typed"
         else:
-            phone = await self.service.remembered_phone(sender)
+            phone, source = await self.service.reusable_phone(sender)
             if not phone:
                 if in_group:
                     yield event.plain_result(
-                        "这个群还没有可复用的登录。\n"
+                        "还没有可复用的登录。\n"
                         "先在私聊里发一次 /战纪登录 <手机号>，之后群里只发 /战纪登录 就行。"
                     )
                 else:
@@ -168,7 +169,6 @@ class DanceBattle(star.Star):
                         "登录过一次后，再发 /战纪登录 会复用上次的号码。"
                     )
                 return
-            reused = True
 
         try:
             blob = await self.service.begin_login(
@@ -179,13 +179,20 @@ class DanceBattle(star.Star):
             return
 
         masked = self._mask_phone(phone)
-        prefix = f"复用上次的 {masked}，" if reused else f"{masked}，"
+        if source == "self":
+            prefix = f"复用你的 {masked}，"
+        elif source == "last":
+            # 群里的 member_openid 和私聊的 user_openid 不是同一个值，
+            # 认不出「你」是谁，只能退到最近一次成功登录的号码，得说清楚。
+            prefix = f"复用最近登录的 {masked}，"
+        else:
+            prefix = f"{masked}，"
         if blob is None:
             if in_group:
-                yield event.plain_result(
-                    f"{prefix}短信已发出。\n"
-                    "验证码别发群里，私聊我发 /战纪短信码 四位。"
-                )
+                tip = "验证码直接发群里也行（一次性）：/战纪短信码 四位"
+                if source == "last":
+                    tip += "\n（群消息只带得到群内成员标识，认不出是不是本人；要是错了，私聊重登一次覆盖。）"
+                yield event.plain_result(f"{prefix}短信已发出。\n{tip}")
             else:
                 yield event.plain_result(f"{prefix}短信已发出，回 /战纪短信码 四位。")
             return
@@ -197,9 +204,6 @@ class DanceBattle(star.Star):
 
     @filter.command("战纪验证码", alias={"wdcv"})
     async def cmd_captcha(self, event: AstrMessageEvent, arg: str = ""):
-        if self._is_group(event):
-            yield event.plain_result("图形码请私聊发——群里发等于把账号送人。")
-            return
         args = self._args(event)
         code = args[0] if args else ""
         sender = self._sender(event)
@@ -212,9 +216,6 @@ class DanceBattle(star.Star):
 
     @filter.command("战纪短信码", alias={"wdcs"})
     async def cmd_sms(self, event: AstrMessageEvent, arg: str = ""):
-        if self._is_group(event):
-            yield event.plain_result("验证码请私聊发——群里发等于把账号送人。")
-            return
         args = self._args(event)
         code = args[0] if args else ""
         origin = self._origin(event)
@@ -228,7 +229,7 @@ class DanceBattle(star.Star):
         tail = f"（{name}）" if name else ""
         yield event.plain_result(
             f"登录成功，绑定 ID {cred.get('user_id')}{tail}。\n"
-            "手机号已记住：以后只发 /战纪登录 就能复用，群聊里也可以。\n"
+            "手机号已记住：以后只发 /战纪登录 就能复用。\n"
             "试试 /mywd 看个人信息。"
         )
 
@@ -287,7 +288,14 @@ class DanceBattle(star.Star):
                 tip = "\n正在等短信码：/战纪短信码 四位"
             extra = ""
             if st.get("remembered"):
-                extra = "\n已记住你的手机号：发 /战纪登录 即可免输号码（群聊也行）。"
+                masked = self._mask_phone(st.get("phone") or "")
+                if st.get("phone_source") == "self":
+                    extra = f"\n已记住你的 {masked}：发 /战纪登录 即可免输号码。"
+                else:
+                    extra = (
+                        f"\n可复用最近登录的 {masked}：发 /战纪登录 即可免输号码。\n"
+                        "（群消息只带得到群内成员标识，认不出是不是本人，所以用的是最近一次登录的号。）"
+                    )
             yield event.plain_result(f"未登录。{tip}{extra}")
             return
         yield event.plain_result(
