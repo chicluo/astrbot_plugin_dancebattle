@@ -78,14 +78,6 @@ class DanceBattle(star.Star):
             return ""
 
     @staticmethod
-    def _mask_phone(phone: str) -> str:
-        """日志里已经出现过号码了，回显就别再打一遍。"""
-        p = str(phone or "")
-        if len(p) >= 7:
-            return p[:3] + "****" + p[-4:]
-        return "***"
-
-    @staticmethod
     def _is_group(event: AstrMessageEvent) -> bool:
         try:
             if event.get_message_type() == MessageType.GROUP_MESSAGE:
@@ -179,8 +171,8 @@ class DanceBattle(star.Star):
             yield event.plain_result(f"发短信失败：{scrub(exc)}")
             return
 
-        masked = self._mask_phone(phone)
-        prefix = f"复用你的 {masked}，" if reused else f"{masked}，"
+        # 回显一律不带号码，连打码都不做——前半截也是泄露
+        prefix = "复用上次的号码，" if reused else ""
         if blob is None:
             if in_group:
                 yield event.plain_result(
@@ -188,7 +180,9 @@ class DanceBattle(star.Star):
                     "验证码直接发群里也行（一次性）：/战纪短信码 四位"
                 )
             else:
-                yield event.plain_result(f"{prefix}短信已发出，回 /战纪短信码 四位。")
+                yield event.plain_result(
+                    f"{prefix}短信已发出，回 /战纪短信码 四位。"
+                )
             return
         out = self.data_dir / "tmp" / f"captcha_{abs(hash(origin)) % 10000:04d}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -282,8 +276,7 @@ class DanceBattle(star.Star):
                 tip = "\n正在等短信码：/战纪短信码 四位"
             extra = ""
             if st.get("remembered"):
-                masked = self._mask_phone(st.get("phone") or "")
-                extra = f"\n已记住你的 {masked}：发 /战纪登录 即可免输号码（群聊也行）。"
+                extra = "\n已记住你上次的号码：发 /战纪登录 即可免输号码（群聊也行）。"
             yield event.plain_result(f"未登录。{tip}{extra}")
             return
         yield event.plain_result(
