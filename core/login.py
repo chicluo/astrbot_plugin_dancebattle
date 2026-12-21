@@ -30,8 +30,8 @@ class LoginManager:
     def __init__(self, client: WdClient, app_version: str = "") -> None:
         self._client = client
         self._app_version = (app_version or "").strip()
-        # 用「发送者」而不是「会话」做 key：群里发起登录、私聊补验证码也能接上。
-        # sender_id -> {"phone", "stage", "ts", "origin"}
+        # 用发送者 openid 做 key：登录态属于人，不属于会话。
+        # sender_id -> {"phone", "stage", "ts"}
         self._pending: dict[str, dict] = {}
 
     # ---------------------------------------------------------- 内部
@@ -41,23 +41,23 @@ class LoginManager:
         for k in dead:
             self._pending.pop(k, None)
 
-    def _touch(self, origin: str) -> dict | None:
+    def _touch(self, sender: str) -> dict | None:
         self._gc()
-        item = self._pending.get(origin)
+        item = self._pending.get(sender)
         if not item:
             return None
         item["ts"] = time.time()
         return item
 
     # ---------------------------------------------------------- 对外
-    def pending_stage(self, origin: str) -> str:
-        item = self._touch(origin)
+    def pending_stage(self, sender: str) -> str:
+        item = self._touch(sender)
         return item["stage"] if item else ""
 
-    def cancel(self, origin: str) -> None:
-        self._pending.pop(origin, None)
+    def cancel(self, sender: str) -> None:
+        self._pending.pop(sender, None)
 
-    async def begin(self, sender: str, phone: str, origin: str = "",
+    async def begin(self, sender: str, phone: str,
                     use_captcha: bool = False) -> bytes | None:
         """第一步。
 
@@ -68,9 +68,7 @@ class LoginManager:
         留给「直接发短信被风控拦下」时兜底。
 
         返回 PNG 字节表示「接下来要你回图形码」，返回 ``None`` 表示短信已发出。
-
-        ``origin`` 是发起登录的会话，登录成功后 token 会写到这个会话上——
-        群里发起、私聊收验证码时，token 仍归群里那份。
+        凭证以发送者 openid 为 key 存放，群里发起、私聊补码都落在同一个人身上。
         """
         phone = (phone or "").strip()
         if not phone.isdigit() or not (5 <= len(phone) <= 20):
@@ -86,7 +84,6 @@ class LoginManager:
                         "phone": phone,
                         "stage": STAGE_SMS,
                         "ts": time.time(),
-                        "origin": origin,
                     }
                     return None
                 raise ApiError(str(data.get("msg") or "短信发送失败"))
@@ -110,7 +107,6 @@ class LoginManager:
             "phone": phone,
             "stage": STAGE_CAPTCHA,
             "ts": time.time(),
-            "origin": origin,
         }
         return blob
 
@@ -159,5 +155,4 @@ class LoginManager:
             "token": token,
             "name": node.get("displayName") or node.get("DisplayName") or node.get("name") or "",
             "phone": item["phone"],
-            "origin": item.get("origin") or "",
         }

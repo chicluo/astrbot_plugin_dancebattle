@@ -24,6 +24,7 @@ class Store:
         self._root = root
         self._file = root / "tokens.json"
         self._lock = asyncio.Lock()
+        self._migrated = False
 
     # ---------------------------------------------------------- 内部
     def _read(self) -> dict:
@@ -40,7 +41,30 @@ class Store:
         # 机器人下，群聊和私聊拿到的 openid 是同一个值——按人记忆可以直接跨场景用。
         # 真正会变的是「换机器人实例」：不同 AppID 下同一个 QQ 的 openid 不同。
         data.setdefault("phones", {})
+        if not self._migrated:
+            self._migrated = True
+            if self._migrate_keys(data):
+                self._write(data)
         return data
+
+    @staticmethod
+    def _migrate_keys(data: dict) -> bool:
+        """把早期「以会话为 key」的凭证补上 openid 字段，升级成按人索引。
+
+        老 key 形如 ``平台:消息类型:会话``，私聊那种最后一段正好是用户 openid；
+        群会话最后一段是**群** openid，不能当人用，只能等它自然过期。
+        """
+        changed = False
+        for key, cred in list(data["users"].items()):
+            if not isinstance(cred, dict) or cred.get("openid"):
+                continue
+            parts = str(key).split(":")
+            if len(parts) >= 3 and parts[1] == "FriendMessage":
+                tail = parts[-1]
+                if len(tail) >= 16:
+                    cred["openid"] = tail
+                    changed = True
+        return changed
 
     def _write(self, data: dict) -> None:
         self._root.mkdir(parents=True, exist_ok=True)
@@ -55,34 +79,56 @@ class Store:
             raise
 
     # ---------------------------------------------------------- 对外
-    async def get(self, origin: str) -> dict | None:
+    async def get(self, user_key: str) -> dict | None:
+        """按用户 openid 取凭证。
+
+        早期版本按「会话」存（key 是 unified_msg_origin），这里顺手兼容一下：
+        先按 key 直接查，查不到再扫一遍 ``openid`` 字段，老数据不用重登也能读出来。
+        """
         async with self._lock:
-            cred = self._read()["users"].get(origin)
+            users = self._read()["users"]
+            cred = users.get(user_key)
+            if cred is None:
+                for item in users.values():
+                    if isinstance(item, dict) and str(item.get("openid") or "") == user_key:
+                        cred = item
+                        break
         if not isinstance(cred, dict):
             return None
         if not cred.get("token") or not cred.get("user_id"):
             return None
         return cred
 
-    async def put(self, origin: str, user_id: int | str, token: str,
+    async def put(self, user_key: str, user_id: int | str, token: str,
                   name: str = "", phone: str = "") -> dict:
+        """写凭证。``user_key`` 就是用户 openid——登录态属于人，不属于会话。"""
         cred = {
             "user_id": int(user_id),
             "token": token,
             "name": name or "",
             "phone": phone or "",
+            "openid": str(user_key or ""),
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         async with self._lock:
             data = self._read()
-            data["users"][origin] = cred
+            data["users"][user_key] = cred
             self._write(data)
         return cred
 
-    async def drop(self, origin: str) -> bool:
+    async def drop(self, user_key: str) -> bool:
+        """删这个人的凭证：直接命中 key，以及老格式里 openid 字段匹配的那些。"""
         async with self._lock:
             data = self._read()
-            existed = data["users"].pop(origin, None) is not None
+            existed = data["users"].pop(user_key, None) is not None
+            victims = [
+                k
+                for k, c in data["users"].items()
+                if isinstance(c, dict) and str(c.get("openid") or "") == user_key
+            ]
+            for k in victims:
+                data["users"].pop(k, None)
+                existed = True
             if existed:
                 self._write(data)
         return existed

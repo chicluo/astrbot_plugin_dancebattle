@@ -131,7 +131,6 @@ class DanceBattle(star.Star):
                 typed = item
                 break
 
-        origin = self._origin(event)
         sender = self._sender(event)
         in_group = self._is_group(event)
         reused = False
@@ -165,7 +164,7 @@ class DanceBattle(star.Star):
 
         try:
             blob = await self.service.begin_login(
-                sender, phone, origin, use_captcha=use_captcha
+                sender, phone, use_captcha=use_captcha
             )
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"发短信失败：{scrub(exc)}")
@@ -184,7 +183,7 @@ class DanceBattle(star.Star):
                     f"{prefix}短信已发出，回 /战纪短信码 四位。"
                 )
             return
-        out = self.data_dir / "tmp" / f"captcha_{abs(hash(origin)) % 10000:04d}.png"
+        out = self.data_dir / "tmp" / f"captcha_{abs(hash(sender)) % 10000:04d}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(blob)
         yield event.image_result(str(out))
@@ -206,10 +205,9 @@ class DanceBattle(star.Star):
     async def cmd_sms(self, event: AstrMessageEvent, arg: str = ""):
         args = self._args(event)
         code = args[0] if args else ""
-        origin = self._origin(event)
         sender = self._sender(event)
         try:
-            cred = await self.service.submit_sms(sender, code, origin)
+            cred = await self.service.submit_sms(sender, code)
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"登录没成：{scrub(exc)}")
             return
@@ -233,9 +231,9 @@ class DanceBattle(star.Star):
         if len(args) < 2:
             yield event.plain_result("用法：/战纪token <userId> <token>")
             return
-        origin = self._origin(event)
+        sender = self._sender(event)
         try:
-            cred = await self.service.put_token(origin, args[0], args[1])
+            cred = await self.service.put_token(sender, args[0], args[1])
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"存不下：{scrub(exc)}")
             return
@@ -243,30 +241,22 @@ class DanceBattle(star.Star):
 
     @filter.command("战纪退出", alias={"wdcquit"})
     async def cmd_logout(self, event: AstrMessageEvent, arg: str = ""):
-        origin = self._origin(event)
         sender = self._sender(event)
-        args = self._args(event)
-        forget = any(a in ("清除", "全部", "forget") for a in args)
-        result = await self.service.logout(origin, sender=sender, forget_phone=forget)
-        if forget:
+        result = await self.service.logout(sender)
+        if result["cred"] or result["phone"]:
             yield event.plain_result(
-                "凭证和记住的手机号都清掉了，下次要重新发号码。"
+                "已退出，痕迹清干净了：\n"
+                "· 凭证（含你在其他会话里的）\n"
+                "· 记住的手机号\n"
+                "下次用要重新发 /战纪登录 <手机号>。"
             )
             return
-        if result["cred"]:
-            yield event.plain_result(
-                "本会话凭证已清除。\n"
-                "手机号还记着，再发 /战纪登录 就能免输号码；"
-                "要连号码一起清，发 /战纪退出 清除。"
-            )
-        else:
-            yield event.plain_result("本来就没登录。")
+        yield event.plain_result("本来就没登录，也没记住号码。")
 
     @filter.command("战纪状态", alias={"wdcstatus"})
     async def cmd_status(self, event: AstrMessageEvent, arg: str = ""):
-        origin = self._origin(event)
         sender = self._sender(event)
-        st = await self.service.status(origin, sender)
+        st = await self.service.status(sender)
         if not st["logged_in"]:
             pending = st.get("pending_stage") or ""
             tip = ""
@@ -290,9 +280,8 @@ class DanceBattle(star.Star):
         if deny:
             yield event.plain_result(deny)
             return
-        origin = self._origin(event)
         try:
-            path = await self.service.render_profile(origin)
+            path = await self.service.render_profile(sender)
         except AuthError as exc:
             yield event.plain_result(str(exc))
             return
@@ -311,9 +300,8 @@ class DanceBattle(star.Star):
         if deny:
             yield event.plain_result(deny)
             return
-        origin = self._origin(event)
         try:
-            rows = await self.service.fetch_recent(origin)
+            rows = await self.service.fetch_recent(sender)
         except AuthError as exc:
             yield event.plain_result(str(exc))
             return
@@ -338,9 +326,8 @@ class DanceBattle(star.Star):
         if deny:
             yield event.plain_result(deny)
             return
-        origin = self._origin(event)
         try:
-            path = await self.service.render_rating_image(origin)
+            path = await self.service.render_rating_image(sender)
         except AuthError as exc:
             yield event.plain_result(str(exc))
             return
@@ -361,9 +348,8 @@ class DanceBattle(star.Star):
             return
         args = self._args(event)
         lang = args[0] if args else ""
-        origin = self._origin(event)
         try:
-            rows = await self.service.fetch_top(origin, lang)
+            rows = await self.service.fetch_top(sender, lang)
         except AuthError as exc:
             yield event.plain_result(str(exc))
             return
@@ -398,9 +384,8 @@ class DanceBattle(star.Star):
                 "语言可选：国语/粤语/韩语/欧美/其它/日语"
             )
             return
-        origin = self._origin(event)
         try:
-            rows = await self.service.search_song(origin, key, lang=lang)
+            rows = await self.service.search_song(sender, key, lang=lang)
         except AuthError as exc:
             yield event.plain_result(str(exc))
             return
@@ -446,9 +431,8 @@ class DanceBattle(star.Star):
         if not path.startswith("/"):
             yield event.plain_result("用法：/战纪调试 /user/musicAcademy/info")
             return
-        origin = self._origin(event)
         try:
-            text = await self.service.debug(origin, path)
+            text = await self.service.debug(sender, path)
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"错了：{scrub(exc)}")
             return
