@@ -13,6 +13,7 @@ import json
 import time
 from pathlib import Path
 
+from .catalog import Catalog
 from .client import ApiError, AuthError, WdClient
 from .login import LoginManager
 from .rating import RANK_TAGS, TOP_N, build_b15_r15
@@ -74,6 +75,7 @@ class Service:
         self._data_dir = data_dir
         self._cooldown = max(0, int(cooldown or 0))
         self._last: dict[str, float] = {}
+        self.catalog = Catalog(client)
 
     # ------------------------------------------------------------ 冷却
     def _check_cooldown(self, origin: str) -> None:
@@ -297,38 +299,19 @@ class Service:
             )
         return out
 
-    async def search_song(self, origin: str, key: str) -> list[dict]:
+    async def search_song(self, origin: str, key: str, lang: str = "",
+                          limit: int = 8) -> list[dict]:
+        """按歌名搜索曲目，顺带带上我自己在这首曲子上的最高成绩。"""
         self._check_cooldown(origin)
-        self._mark(origin)
         key = (key or "").strip()
         if not key:
-            raise ApiError("要给个曲名或关键词：/战纪曲目 <关键词>")
-        data = await self._call(
-            origin, "/song/likeKey", query={"key": key, "page": 1, "limit": 10}
+            raise ApiError("要给个曲名或关键词：/战纪曲目 <关键词> [国语/粤语/韩语/欧美/其它/日语]")
+        cred = await self.cred(origin)
+        rows = await self.catalog.search(
+            cred["user_id"], cred["token"], key, lang=lang, limit=limit
         )
-        rows = as_list(data.get("data"))
-        if not rows:
-            data = await self._call(
-                origin,
-                "/songCasualDance/getSongList",
-                query={"key": key, "page": 1, "limit": 10},
-            )
-            rows = as_list(data.get("data"))
-        out = []
-        for row in rows[:10]:
-            if not isinstance(row, dict):
-                continue
-            out.append(
-                {
-                    "id": pick(row, "songId", "id", "musicId", default="-"),
-                    "name": _short(pick(row, "songName", "name", "title",
-                                        default="未知曲目"), 26),
-                    "singer": _short(pick(row, "singer", "artist", "singerName",
-                                          default=""), 14),
-                    "lang": pick(row, "langType", "languageType", default=""),
-                }
-            )
-        return out
+        self._mark(origin)
+        return rows
 
     async def debug(self, origin: str, path: str) -> str:
         """把任意接口的原始返回截断后回显，方便对字段。仅主控可用。"""

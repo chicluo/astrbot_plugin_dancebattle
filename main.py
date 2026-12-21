@@ -318,13 +318,22 @@ class DanceBattle(star.Star):
             yield event.plain_result(deny)
             return
         args = self._args(event)
+        # 最后一个词如果是语言就当成过滤条件
+        lang = ""
+        if args and args[-1] in {"国语", "粤语", "韩语", "韩文", "欧美",
+                                 "其它", "其他", "日语"}:
+            lang = args[-1]
+            args = args[:-1]
         key = " ".join(args).strip()
         if not key:
-            yield event.plain_result("用法：/战纪曲目 <曲名或关键词>")
+            yield event.plain_result(
+                "用法：/战纪曲目 <关键词> [语言]\n"
+                "语言可选：国语/粤语/韩语/欧美/其它/日语"
+            )
             return
         origin = self._origin(event)
         try:
-            rows = await self.service.search_song(origin, key)
+            rows = await self.service.search_song(origin, key, lang=lang)
         except AuthError as exc:
             yield event.plain_result(str(exc))
             return
@@ -332,12 +341,32 @@ class DanceBattle(star.Star):
             yield event.plain_result(f"查不动：{exc}")
             return
         if not rows:
-            yield event.plain_result(f"没搜到「{key}」。")
+            tail = f"（{lang}）" if lang else ""
+            yield event.plain_result(f"没搜到「{key}」{tail}。")
             return
-        lines = [f"搜到 {len(rows)} 首："]
+        head = f"搜到 {len(rows)} 首" + (f"（{lang}）" if lang else "") + "："
+        lines = [head]
         for r in rows:
-            extra = f" · {r['singer']}" if r["singer"] else ""
-            lines.append(f"[{r['id']}] {r['name']}{extra}")
+            bits = [f"[{r['id']}] {r['name']}"]
+            if r["singer"]:
+                bits.append(f"· {r['singer']}")
+            meta = []
+            if r["lang"]:
+                meta.append(r["lang"])
+            if r["bpm"]:
+                meta.append(f"{float(r['bpm']):g} BPM")
+            if r["play"]:
+                meta.append(f"热度 {r['play']}")
+            if meta:
+                bits.append("  " + " · ".join(meta))
+            lines.append("".join(bits))
+            if r.get("mine"):
+                m = r["mine"]
+                acc = m.get("acc")
+                acc_text = f"{float(acc):.2f}%" if acc not in (None, "") else "-"
+                rank = m.get("rank")
+                rank_text = f"  排名 {rank}" if rank not in (None, "") else ""
+                lines.append(f"      我：{m.get('diff', '')} {acc_text}{rank_text}")
         yield event.plain_result("\n".join(lines))
 
     @filter.command("战纪调试", alias={"wdcdbg"})
