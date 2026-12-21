@@ -15,7 +15,9 @@ from pathlib import Path
 
 from .client import ApiError, AuthError, WdClient
 from .login import LoginManager
+from .rating import TOP_N, song_rating, summarize
 from .render import render_profile
+from .render import render_rating as _render_rating
 from .store import Store
 
 LANG_MAP = {
@@ -144,6 +146,8 @@ class Service:
         cred = await self.cred(origin)
         uid = cred["user_id"]
 
+        # /user/musicAcademy/info → {level, userId, ranking, coin}
+        # 只有等级、全国排名、金币，没有昵称
         info: dict = {}
         try:
             data = await self._client.request(
@@ -154,9 +158,12 @@ class Service:
                 info = node
             elif isinstance(node, list) and node and isinstance(node[0], dict):
                 info = node[0]
+            elif isinstance(data.get("level"), (int, str)):
+                info = data
         except ApiError:
             info = {}
 
+        # /user/getById 不套 {code,data}，直接返回用户对象
         user: dict = {}
         try:
             data = await self._client.request(
@@ -165,32 +172,31 @@ class Service:
                 token=cred["token"],
                 query={"id": uid, "s": 2},
             )
-            if isinstance(data.get("data"), dict):
-                user = data["data"]
+            inner = data.get("data")
+            if isinstance(inner, dict):
+                user = inner
+            elif isinstance(data.get("wxNickName"), str) or data.get("id"):
+                user = data
         except ApiError:
             user = {}
 
-        name = pick(
-            user, "DisplayName", "displayName", "nickName", "name",
-            default=cred.get("name") or f"玩家{uid}",
-        )
-        speed_raw = pick(user, "SpeedBattle", "speedBattle", default=0)
-        try:
-            speed = f"{float(speed_raw) / 10:g}" if float(speed_raw) > 8 else str(speed_raw)
-        except (TypeError, ValueError):
-            speed = "-"
-        team = pick(user, "teamName", "TeamName", "team_name", default="")
-        ranking = pick(info, "ranking", "rank", "Ranking", default="-")
-        level = pick(info, "level", "Level", "lv", default="-")
-        city = pick(user, "CityName", "cityName", "city", default="")
+        name = pick(user, "wxNickName", "nickName", "name",
+                    default=cred.get("name") or f"玩家{uid}")
+        team = pick(user, "teamName", "team_name", default="")
+        ranking = pick(info, "ranking", "rank", default=pick(user, "ranking", default="-"))
+        level = pick(info, "level", "Level", default=pick(user, "level", default="-"))
+        coin = pick(info, "coin", default=pick(user, "coin", default="-"))
+        province = pick(user, "province", default="")
+        city = pick(user, "city", default="")
+        area = f"{province} {city}".strip()
 
         blocks = [
             {"label": "全国排名", "value": ranking},
             {"label": "等级", "value": level},
-            {"label": "判定速度", "value": speed},
+            {"label": "金币", "value": coin},
             {"label": "舞团", "value": _short(team or "暂无", 10)},
         ]
-        footer = f"城市：{city}" if city else ""
+        footer = f"{area}" if area else ""
         return {
             "name": name,
             "user_id": uid,
@@ -203,6 +209,52 @@ class Service:
         card = await self.fetch_profile(origin)
         out = self._data_dir / "tmp" / f"profile_{self._safe(origin)}.png"
         return await asyncio.to_thread(render_profile, card, out)
+
+    async def fetch_rating(self, origin: str, top_n: int = TOP_N) -> dict:
+        """用最近 30 次游玩推「近期战力」。
+
+        官方没有战力值，公式是 (定数+2)×ACC；同一首歌多次游玩只取最高。
+        """
+        self._check_cooldown(origin)
+        self._mark(origin)
+        data = await self._call(origin, "/user/musicAcademy/getPlayHistory")
+        best: dict[str, dict] = {}
+        for row in as_list(data.get("data")):
+            if not isinstance(row, dict):
+                continue
+            sid = pick(row, "songId")
+            level = pick(row, "level")
+            pct = pick(row, "percentage")
+            if sid is None or level is None or pct is None:
+                continue
+            value = song_rating(level, pct)
+            key = str(sid)
+            if key not in best or value > best[key]["rating"]:
+                try:
+                    acc = float(pct)
+                except (TypeError, ValueError):
+                    acc = 0.0
+                best[key] = {
+                    "song": _short(pick(row, "songName", default="未知曲目"), 16),
+                    "diff": f"{pick(row, 'levelName', default='')} {level}".strip(),
+                    "acc": acc,
+                    "rating": value,
+                }
+        items = list(best.values())
+        stat = summarize(items, top_n)
+        return {
+            "peak": stat["peak"],
+            "avg": stat["avg"],
+            "items": stat["head"],
+            "formula": "(定数+2)×ACC",
+            "summary": f"池 {len(items)} 首 · 前 {len(stat['head'])} 均值 {stat['avg']:.2f}",
+            "footer": "数据源：最近 30 次游玩 · 民间推算，非官方战力",
+        }
+
+    async def render_rating_image(self, origin: str) -> Path:
+        card = await self.fetch_rating(origin)
+        out = self._data_dir / "tmp" / f"rating_{self._safe(origin)}.png"
+        return await asyncio.to_thread(_render_rating, card, out)
 
     async def fetch_recent(self, origin: str) -> list[dict]:
         self._check_cooldown(origin)
@@ -218,10 +270,15 @@ class Service:
                     "song": _short(
                         pick(row, "songName", "name", "songname", "SongName",
                              default="未知曲目"), 24),
-                    "difficulty": pick(row, "difficulty", "diff", "level", default="-"),
-                    "percentage": pick(row, "percentage", "score", "percent", default="-"),
-                    "perfect": pick(row, "perfect", "Perfect", default="-"),
-                    "miss": pick(row, "miss", "Miss", default="-"),
+                    # level 是定数（1~20），levelName 是 初级/中级/高级
+                    "level": pick(row, "level", "diff", default="-"),
+                    "level_name": pick(row, "levelName", default=""),
+                    "percentage": pick(row, "percentage", "percent", default="-"),
+                    "score": pick(row, "score", default=""),
+                    "perfect": pick(row, "perfect", default="-"),
+                    "great": pick(row, "great", default="-"),
+                    "miss": pick(row, "miss", default="-"),
+                    "max_combo": pick(row, "maxCombo", default="-"),
                     "time": str(pick(row, "addTime", "time", "createTime", default=""))[:16],
                 }
             )

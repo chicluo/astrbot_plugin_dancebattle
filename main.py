@@ -256,13 +256,35 @@ class DanceBattle(star.Star):
         if not rows:
             yield event.plain_result("最近没有游玩记录。")
             return
-        lines = ["最近游玩："]
+        lines = ["最近游玩（初级/中级/高级 · 定数）："]
         for r in rows:
+            diff = f"{r['level_name'] or '?'} {r['level']}"
             lines.append(
-                f"{r['song']} [{r['difficulty']}] {r['percentage']}% "
-                f"P{r['perfect']}/M{r['miss']} {r['time']}"
+                f"{r['song']} [{diff}] {r['percentage']}% "
+                f"P{r['perfect']}/G{r['great']}/M{r['miss']} C{r['max_combo']}"
             )
         yield event.plain_result("\n".join(lines))
+
+    @filter.command("战纪战力", alias={"wdcrt", "战力"})
+    async def cmd_rating(self, event: AstrMessageEvent, arg: str = ""):
+        deny = self._deny_reason(event)
+        if deny:
+            yield event.plain_result(deny)
+            return
+        origin = self._origin(event)
+        try:
+            path = await self.service.render_rating_image(origin)
+        except AuthError as exc:
+            yield event.plain_result(str(exc))
+            return
+        except ApiError as exc:
+            yield event.plain_result(f"查不动：{exc}")
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[dancebattle] 战力图失败：{type(exc).__name__}: {exc}")
+            yield event.plain_result(f"画图失败：{type(exc).__name__}")
+            return
+        yield event.image_result(str(path))
 
     @filter.command("战纪总榜", alias={"wdctop"})
     async def cmd_top(self, event: AstrMessageEvent, arg: str = ""):

@@ -85,3 +85,55 @@ def render_profile(card: dict, out_path: Path) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")
     return out_path
+
+
+def render_rating(card: dict, out_path: Path) -> Path:
+    """近期战力卡：最高单曲战力 + 前 N 曲目。
+
+    单曲战力已经是玩家级量级（顶峰 ~2200，对齐舞立方 2100），所以不跨曲求和。
+    """
+    items = card.get("items") or []
+    rows = min(len(items), 10)
+    height = 208 + rows * 34 + 44
+    img = Image.new("RGB", (WIDTH, height), BG)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, WIDTH, 4], fill=ACCENT)
+
+    _text(draw, (32, 30), "近期战力", _font(22), TEXT_DIM)
+    peak = float(card.get("peak", 0) or 0)
+    peak_text = f"{peak:.2f}"
+    _text(draw, (32, 62), peak_text, _font(56, bold=True), ACCENT)
+    _text(draw, (32 + draw.textlength(peak_text, font=_font(56, bold=True)) + 14, 92),
+          card.get("formula") or "(定数+2)×ACC", _font(16), TEXT_DIM)
+    _text(draw, (32, 126), "最高单曲战力", _font(15), TEXT_DIM)
+
+    right = card.get("summary") or ""
+    if right:
+        tw = draw.textlength(right, font=_font(16))
+        _text(draw, (WIDTH - 32 - tw, 40), right, _font(16), TEXT_DIM)
+
+    y = 158
+    header_font = _font(15)
+    _text(draw, (32, y), "曲目", header_font, TEXT_DIM)
+    _text(draw, (420, y), "难度", header_font, TEXT_DIM)
+    _text(draw, (500, y), "ACC", header_font, TEXT_DIM)
+    _text(draw, (580, y), "战力", header_font, TEXT_DIM)
+    y += 26
+
+    name_font = _font(17)
+    for i, item in enumerate(items[:rows]):
+        if i % 2 == 0:
+            draw.rounded_rectangle([24, y - 4, WIDTH - 24, y + 26], radius=8, fill=BG_SOFT)
+        _text(draw, (32, y), "%2d. %s" % (i + 1, item.get("song", "")), name_font, TEXT)
+        _text(draw, (420, y), item.get("diff", ""), name_font, TEXT_DIM)
+        _text(draw, (500, y), f"{item.get('acc', 0):.2f}%", name_font, TEXT)
+        _text(draw, (580, y), f"{item.get('rating', 0):.2f}", name_font, ACCENT)
+        y += 34
+
+    foot = card.get("footer") or ""
+    if foot:
+        _text(draw, (32, height - 34), foot, _font(14), (92, 110, 130))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path, "PNG")
+    return out_path
