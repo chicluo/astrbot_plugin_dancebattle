@@ -35,13 +35,11 @@ class Store:
             return {"users": {}, "phones": {}}
         data.setdefault("users", {})
         # phones: {sender_id: {"phone": "...", "saved_at": "..."}}
-        # key 是「用户 openid」——私聊里是 user_openid，群里是 member_openid。
-        # QQ 官方群消息回调只给 member_openid（按群隔离、和私聊的 user_openid 不是
-        # 同一个值），所以这两套 key 天然不通，别指望群里的记录能对上私聊的。
+        # key 是用户 openid。实测（data_v4.db 的 umo_senders 表）同一个 openid
+        # 会同时出现在 GroupMessage 和 FriendMessage 上，也就是说同一个人在同一
+        # 机器人下，群聊和私聊拿到的 openid 是同一个值——按人记忆可以直接跨场景用。
+        # 真正会变的是「换机器人实例」：不同 AppID 下同一个 QQ 的 openid 不同。
         data.setdefault("phones", {})
-        # last: {"phone": "...", "saved_at": "..."} —— 最近一次成功登录的号码。
-        # 群聊里拿不到私聊的 user_openid，只能退到这一份；单人自用的 bot 够用。
-        data.setdefault("last", {})
         return data
 
     def _write(self, data: dict) -> None:
@@ -98,14 +96,12 @@ class Store:
         """记住这个人登录用过的手机号，下次只发 /战纪登录 就能复用。"""
         sender_id = str(sender_id or "").strip()
         phone = (phone or "").strip()
-        if not phone:
+        if not sender_id or not phone:
             return
         async with self._lock:
             data = self._read()
             now = time.strftime("%Y-%m-%d %H:%M:%S")
-            if sender_id:
-                data["phones"][sender_id] = {"phone": phone, "saved_at": now}
-            data["last"] = {"phone": phone, "saved_at": now}
+            data["phones"][sender_id] = {"phone": phone, "saved_at": now}
             self._write(data)
 
     async def get_phone(self, sender_id: str) -> str:
@@ -123,16 +119,6 @@ class Store:
         async with self._lock:
             data = self._read()
             existed = data["phones"].pop(sender_id, None) is not None
-            had_last = data.pop("last", None) is not None
-            if existed or had_last:
-                data.setdefault("last", {})
+            if existed:
                 self._write(data)
         return existed
-
-    async def get_last_phone(self) -> str:
-        """最近一次成功登录的号码，给「群聊里查不到本人记录」时兜底。"""
-        async with self._lock:
-            item = self._read().get("last")
-        if not isinstance(item, dict):
-            return ""
-        return str(item.get("phone") or "")

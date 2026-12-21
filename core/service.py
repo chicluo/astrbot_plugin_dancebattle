@@ -135,15 +135,9 @@ class Service:
     async def remembered_phone(self, sender: str) -> str:
         return await self._store.get_phone(sender)
 
-    async def reusable_phone(self, sender: str) -> tuple[str, str]:
-        """返回 (号码, 来源)。来源用于给用户解释清楚复用的是谁的号。"""
-        own = await self._store.get_phone(sender)
-        if own:
-            return own, "self"
-        last = await self._store.get_last_phone()
-        if last:
-            return last, "last"
-        return "", ""
+    async def reusable_phone(self, sender: str) -> str:
+        """按用户 openid 取回上次登录的号码；群聊私聊是同一个 openid，通用。"""
+        return await self._store.get_phone(sender)
 
     async def put_token(self, origin: str, user_id: str, token: str) -> dict:
         if not str(user_id).isdigit():
@@ -166,7 +160,7 @@ class Service:
 
     async def status(self, origin: str, sender: str = "") -> dict:
         cred = await self._store.get(origin)
-        phone, source = await self.reusable_phone(sender) if sender else ("", "")
+        phone = await self.reusable_phone(sender) if sender else ""
         return {
             "logged_in": bool(cred),
             "user_id": (cred or {}).get("user_id"),
@@ -174,7 +168,6 @@ class Service:
             "pending_stage": self._login.pending_stage(sender or origin),
             "remembered": bool(phone),
             "phone": phone,
-            "phone_source": source,
             "total_accounts": await self._store.count(),
         }
 

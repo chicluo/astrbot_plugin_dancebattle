@@ -153,9 +153,9 @@ class DanceBattle(star.Star):
                 )
                 return
             phone = typed
-            source = "typed"
+            reused = False
         else:
-            phone, source = await self.service.reusable_phone(sender)
+            phone = await self.service.reusable_phone(sender)
             if not phone:
                 if in_group:
                     yield event.plain_result(
@@ -169,6 +169,7 @@ class DanceBattle(star.Star):
                         "登录过一次后，再发 /战纪登录 会复用上次的号码。"
                     )
                 return
+            reused = True
 
         try:
             blob = await self.service.begin_login(
@@ -179,20 +180,13 @@ class DanceBattle(star.Star):
             return
 
         masked = self._mask_phone(phone)
-        if source == "self":
-            prefix = f"复用你的 {masked}，"
-        elif source == "last":
-            # 群里的 member_openid 和私聊的 user_openid 不是同一个值，
-            # 认不出「你」是谁，只能退到最近一次成功登录的号码，得说清楚。
-            prefix = f"复用最近登录的 {masked}，"
-        else:
-            prefix = f"{masked}，"
+        prefix = f"复用你的 {masked}，" if reused else f"{masked}，"
         if blob is None:
             if in_group:
-                tip = "验证码直接发群里也行（一次性）：/战纪短信码 四位"
-                if source == "last":
-                    tip += "\n（群消息只带得到群内成员标识，认不出是不是本人；要是错了，私聊重登一次覆盖。）"
-                yield event.plain_result(f"{prefix}短信已发出。\n{tip}")
+                yield event.plain_result(
+                    f"{prefix}短信已发出。\n"
+                    "验证码直接发群里也行（一次性）：/战纪短信码 四位"
+                )
             else:
                 yield event.plain_result(f"{prefix}短信已发出，回 /战纪短信码 四位。")
             return
@@ -289,13 +283,7 @@ class DanceBattle(star.Star):
             extra = ""
             if st.get("remembered"):
                 masked = self._mask_phone(st.get("phone") or "")
-                if st.get("phone_source") == "self":
-                    extra = f"\n已记住你的 {masked}：发 /战纪登录 即可免输号码。"
-                else:
-                    extra = (
-                        f"\n可复用最近登录的 {masked}：发 /战纪登录 即可免输号码。\n"
-                        "（群消息只带得到群内成员标识，认不出是不是本人，所以用的是最近一次登录的号。）"
-                    )
+                extra = f"\n已记住你的 {masked}：发 /战纪登录 即可免输号码（群聊也行）。"
             yield event.plain_result(f"未登录。{tip}{extra}")
             return
         yield event.plain_result(
