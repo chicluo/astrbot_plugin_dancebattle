@@ -103,18 +103,37 @@ class Service:
         )
 
     # ------------------------------------------------------------ 登录
-    async def begin_login(self, origin: str, phone: str, use_captcha: bool = False):
+    # 登录流程按「发送者」串起来：群里发起、私聊补验证码也能接上。
+    # 手机号只在第一次需要用户手输，之后从 phones 表里取。
+    async def begin_login(self, sender: str, phone: str, origin: str = "",
+                          use_captcha: bool = False):
         """返回 PNG 字节 = 还需要图形码；返回 None = 短信已发出。"""
-        return await self._login.begin(origin, phone, use_captcha=use_captcha)
+        return await self._login.begin(sender, phone, origin, use_captcha=use_captcha)
 
-    async def submit_captcha(self, origin: str, code: str) -> None:
-        await self._login.verify_captcha(origin, code)
+    async def submit_captcha(self, sender: str, code: str) -> None:
+        await self._login.verify_captcha(sender, code)
 
-    async def submit_sms(self, origin: str, code: str) -> dict:
-        info = await self._login.verify_sms(origin, code)
-        return await self._store.put(
-            origin, info["user_id"], info["token"], info.get("name", "")
-        )
+    async def submit_sms(self, sender: str, code: str, origin: str = "") -> dict:
+        info = await self._login.verify_sms(sender, code)
+        # 群里发起、私聊补验证码时，两边的会话都写一份，省得再登录一次
+        targets = [t for t in (info.get("origin"), origin) if t]
+        if not targets:
+            raise AuthError("找不到要绑定的会话，请重新发 /战纪登录")
+        cred = None
+        for target in dict.fromkeys(targets):
+            cred = await self._store.put(
+                target,
+                info["user_id"],
+                info["token"],
+                info.get("name", ""),
+                phone=info.get("phone", ""),
+            )
+        # 记住手机号，下次同一人只发 /战纪登录 就能复用
+        await self._store.remember_phone(sender, info.get("phone", ""))
+        return cred
+
+    async def remembered_phone(self, sender: str) -> str:
+        return await self._store.get_phone(sender)
 
     async def put_token(self, origin: str, user_id: str, token: str) -> dict:
         if not str(user_id).isdigit():
@@ -127,17 +146,22 @@ class Service:
         )
         return await self._store.put(origin, int(user_id), token)
 
-    async def logout(self, origin: str) -> bool:
-        self._login.cancel(origin)
-        return await self._store.drop(origin)
+    async def logout(self, origin: str, sender: str = "", forget_phone: bool = False) -> dict:
+        self._login.cancel(sender or origin)
+        dropped = await self._store.drop(origin)
+        phone_cleared = False
+        if forget_phone and sender:
+            phone_cleared = await self._store.forget_phone(sender)
+        return {"cred": dropped, "phone": phone_cleared}
 
-    async def status(self, origin: str) -> dict:
+    async def status(self, origin: str, sender: str = "") -> dict:
         cred = await self._store.get(origin)
         return {
             "logged_in": bool(cred),
             "user_id": (cred or {}).get("user_id"),
             "saved_at": (cred or {}).get("saved_at"),
-            "pending_stage": self._login.pending_stage(origin),
+            "pending_stage": self._login.pending_stage(sender or origin),
+            "remembered": bool(await self._store.get_phone(sender)) if sender else False,
             "total_accounts": await self._store.count(),
         }
 

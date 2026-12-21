@@ -30,10 +30,13 @@ class Store:
         try:
             data = json.loads(self._file.read_text("utf-8"))
         except Exception:  # noqa: BLE001 - 文件不存在或损坏都当空
-            return {"users": {}}
+            return {"users": {}, "phones": {}}
         if not isinstance(data, dict):
-            return {"users": {}}
+            return {"users": {}, "phones": {}}
         data.setdefault("users", {})
+        # phones: {sender_id: {"phone": "...", "saved_at": "..."}}
+        # 只有登录成功过的人才有记录，用来在第二次登录时省掉「再发一遍手机号」。
+        data.setdefault("phones", {})
         return data
 
     def _write(self, data: dict) -> None:
@@ -58,11 +61,13 @@ class Store:
             return None
         return cred
 
-    async def put(self, origin: str, user_id: int | str, token: str, name: str = "") -> dict:
+    async def put(self, origin: str, user_id: int | str, token: str,
+                  name: str = "", phone: str = "") -> dict:
         cred = {
             "user_id": int(user_id),
             "token": token,
             "name": name or "",
+            "phone": phone or "",
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         async with self._lock:
@@ -82,3 +87,37 @@ class Store:
     async def count(self) -> int:
         async with self._lock:
             return len(self._read()["users"])
+
+    # ---------------------------------------------------------- 手机号复用
+    async def remember_phone(self, sender_id: str, phone: str) -> None:
+        """记住这个人登录用过的手机号，下次只发 /战纪登录 就能复用。"""
+        sender_id = str(sender_id or "").strip()
+        phone = (phone or "").strip()
+        if not sender_id or not phone:
+            return
+        async with self._lock:
+            data = self._read()
+            data["phones"][sender_id] = {
+                "phone": phone,
+                "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            self._write(data)
+
+    async def get_phone(self, sender_id: str) -> str:
+        sender_id = str(sender_id or "").strip()
+        if not sender_id:
+            return ""
+        async with self._lock:
+            item = self._read()["phones"].get(sender_id)
+        if not isinstance(item, dict):
+            return ""
+        return str(item.get("phone") or "")
+
+    async def forget_phone(self, sender_id: str) -> bool:
+        sender_id = str(sender_id or "").strip()
+        async with self._lock:
+            data = self._read()
+            existed = data["phones"].pop(sender_id, None) is not None
+            if existed:
+                self._write(data)
+        return existed

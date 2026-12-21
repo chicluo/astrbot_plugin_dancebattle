@@ -70,6 +70,22 @@ class DanceBattle(star.Star):
         return f"{platform}:{gid or 'private'}:{sid}"
 
     @staticmethod
+    def _sender(event: AstrMessageEvent) -> str:
+        """登录流程按发送者绑定，群里发起、私聊补验证码才能接上。"""
+        try:
+            return str(event.get_sender_id() or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    @staticmethod
+    def _mask_phone(phone: str) -> str:
+        """日志里已经出现过号码了，回显就别再打一遍。"""
+        p = str(phone or "")
+        if len(p) >= 7:
+            return p[:3] + "****" + p[-4:]
+        return "***"
+
+    @staticmethod
     def _is_group(event: AstrMessageEvent) -> bool:
         try:
             if event.get_message_type() == MessageType.GROUP_MESSAGE:
@@ -104,9 +120,6 @@ class DanceBattle(star.Star):
     # ------------------------------------------------------------ 命令
     @filter.command("战纪登录", alias={"wdclogin", "舞战纪登录"})
     async def cmd_login(self, event: AstrMessageEvent, arg: str = ""):
-        if self._is_group(event):
-            yield event.plain_result("登录请私聊我——验证码发群里等于把账号送人。")
-            return
         deny = self._deny_reason(event)
         if deny:
             yield event.plain_result(deny)
@@ -114,41 +127,84 @@ class DanceBattle(star.Star):
         if bool(self.config.get("login_admin_only", False)) and not self._is_owner(event):
             yield event.plain_result("只有主人能发起登录。")
             return
+
         args = self._args(event)
-        phone = args[0] if args else ""
-        if not phone:
-            yield event.plain_result(
-                "用法：/战纪登录 <手机号>\n"
-                "默认直接发短信，你回 /战纪短信码 四位就完事。\n"
-                "要是不行，再发 /战纪登录 <手机号> captcha 走图形码。"
-            )
-            return
-        use_captcha = any(a.lower() in ("captcha", "图形码") for a in args[1:])
+        use_captcha = any(a.lower() in ("captcha", "图形码") for a in args)
+        # 号码从参数里挑：跳过 captcha 这类开关词
+        typed = ""
+        for item in args:
+            if item.lower() in ("captcha", "图形码"):
+                continue
+            if item.isdigit():
+                typed = item
+                break
+
         origin = self._origin(event)
+        sender = self._sender(event)
+        in_group = self._is_group(event)
+        reused = False
+
+        if typed:
+            # 手机号只允许在私聊里输：群里发一次就会留在日志里
+            if in_group:
+                yield event.plain_result(
+                    "首次登录请私聊我——手机号和验证码发群里等于把账号送人。\n"
+                    "私聊登录过一次之后，在这个群里只发 /战纪登录 就能复用。"
+                )
+                return
+            phone = typed
+        else:
+            phone = await self.service.remembered_phone(sender)
+            if not phone:
+                if in_group:
+                    yield event.plain_result(
+                        "这个群还没有可复用的登录。\n"
+                        "先在私聊里发一次 /战纪登录 <手机号>，之后群里只发 /战纪登录 就行。"
+                    )
+                else:
+                    yield event.plain_result(
+                        "用法：/战纪登录 <手机号>\n"
+                        "默认直接发短信，你回 /战纪短信码 四位就完事。\n"
+                        "登录过一次后，再发 /战纪登录 会复用上次的号码。"
+                    )
+                return
+            reused = True
+
         try:
-            blob = await self.service.begin_login(origin, phone, use_captcha=use_captcha)
+            blob = await self.service.begin_login(
+                sender, phone, origin, use_captcha=use_captcha
+            )
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"发短信失败：{exc}")
             return
+
+        masked = self._mask_phone(phone)
+        prefix = f"复用上次的 {masked}，" if reused else f"{masked}，"
         if blob is None:
-            yield event.plain_result("短信已发出，回 /战纪短信码 四位。")
+            if in_group:
+                yield event.plain_result(
+                    f"{prefix}短信已发出。\n"
+                    "验证码别发群里，私聊我发 /战纪短信码 四位。"
+                )
+            else:
+                yield event.plain_result(f"{prefix}短信已发出，回 /战纪短信码 四位。")
             return
         out = self.data_dir / "tmp" / f"captcha_{abs(hash(origin)) % 10000:04d}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(blob)
         yield event.image_result(str(out))
-        yield event.plain_result("图形码 4 位，发 /战纪验证码 1234 给我。")
+        yield event.plain_result(f"{prefix}图形码 4 位，发 /战纪验证码 1234 给我。")
 
     @filter.command("战纪验证码", alias={"wdcv"})
     async def cmd_captcha(self, event: AstrMessageEvent, arg: str = ""):
         if self._is_group(event):
-            yield event.plain_result("这个请在私聊里发。")
+            yield event.plain_result("图形码请私聊发——群里发等于把账号送人。")
             return
         args = self._args(event)
         code = args[0] if args else ""
-        origin = self._origin(event)
+        sender = self._sender(event)
         try:
-            await self.service.submit_captcha(origin, code)
+            await self.service.submit_captcha(sender, code)
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"图形码没过：{exc}")
             return
@@ -157,20 +213,23 @@ class DanceBattle(star.Star):
     @filter.command("战纪短信码", alias={"wdcs"})
     async def cmd_sms(self, event: AstrMessageEvent, arg: str = ""):
         if self._is_group(event):
-            yield event.plain_result("这个请在私聊里发。")
+            yield event.plain_result("验证码请私聊发——群里发等于把账号送人。")
             return
         args = self._args(event)
         code = args[0] if args else ""
         origin = self._origin(event)
+        sender = self._sender(event)
         try:
-            cred = await self.service.submit_sms(origin, code)
+            cred = await self.service.submit_sms(sender, code, origin)
         except Exception as exc:  # noqa: BLE001
             yield event.plain_result(f"登录没成：{exc}")
             return
         name = cred.get("name") or ""
         tail = f"（{name}）" if name else ""
         yield event.plain_result(
-            f"登录成功，绑定 ID {cred.get('user_id')}{tail}。\n试试 /mywd 看个人信息。"
+            f"登录成功，绑定 ID {cred.get('user_id')}{tail}。\n"
+            "手机号已记住：以后只发 /战纪登录 就能复用，群聊里也可以。\n"
+            "试试 /mywd 看个人信息。"
         )
 
     @filter.command("战纪token", alias={"wdctoken"})
@@ -196,13 +255,29 @@ class DanceBattle(star.Star):
     @filter.command("战纪退出", alias={"wdcquit"})
     async def cmd_logout(self, event: AstrMessageEvent, arg: str = ""):
         origin = self._origin(event)
-        existed = await self.service.logout(origin)
-        yield event.plain_result("凭证已清除。" if existed else "本来就没登录。")
+        sender = self._sender(event)
+        args = self._args(event)
+        forget = any(a in ("清除", "全部", "forget") for a in args)
+        result = await self.service.logout(origin, sender=sender, forget_phone=forget)
+        if forget:
+            yield event.plain_result(
+                "凭证和记住的手机号都清掉了，下次要重新发号码。"
+            )
+            return
+        if result["cred"]:
+            yield event.plain_result(
+                "本会话凭证已清除。\n"
+                "手机号还记着，再发 /战纪登录 就能免输号码；"
+                "要连号码一起清，发 /战纪退出 清除。"
+            )
+        else:
+            yield event.plain_result("本来就没登录。")
 
     @filter.command("战纪状态", alias={"wdcstatus"})
     async def cmd_status(self, event: AstrMessageEvent, arg: str = ""):
         origin = self._origin(event)
-        st = await self.service.status(origin)
+        sender = self._sender(event)
+        st = await self.service.status(origin, sender)
         if not st["logged_in"]:
             pending = st.get("pending_stage") or ""
             tip = ""
@@ -210,7 +285,10 @@ class DanceBattle(star.Star):
                 tip = "\n正在等图形码：/战纪验证码 四位"
             elif pending == "sms":
                 tip = "\n正在等短信码：/战纪短信码 四位"
-            yield event.plain_result(f"未登录。{tip}")
+            extra = ""
+            if st.get("remembered"):
+                extra = "\n已记住你的手机号：发 /战纪登录 即可免输号码（群聊也行）。"
+            yield event.plain_result(f"未登录。{tip}{extra}")
             return
         yield event.plain_result(
             f"已登录\nID：{st['user_id']}\n绑定于：{st['saved_at']}\n"
