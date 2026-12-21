@@ -64,7 +64,7 @@ GET /user/getCaptcha?phone=<手机号>
 → {"code":0,"msg":"","data":"<base64 PNG>"}     # 4 位数字
 
 GET /user/checkCaptcha?phone=<手机号>&uuid=<图形码>
-→ 正确：{"code":1,"msg":"图形验证码错误！"}      # 错的时候
+→ 错误时：{"code":1,"msg":"图形验证码错误！"}    # 正确时走 200 且无 msg
 ```
 
 > 注：`checkCaptcha` 的 `uuid` 参数传的就是用户输入的图形码文本，不是 uuid。
