@@ -13,7 +13,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
-from .core import ApiError, AuthError, LoginManager, Service, Store, WdClient
+from .core import ApiError, AuthError, LoginManager, Service, Store, WdClient, scrub
 
 PLUGIN_NAME = "astrbot_plugin_dancebattle"
 VERSION = "0.1.0"
@@ -176,7 +176,7 @@ class DanceBattle(star.Star):
                 sender, phone, origin, use_captcha=use_captcha
             )
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"发短信失败：{exc}")
+            yield event.plain_result(f"发短信失败：{scrub(exc)}")
             return
 
         masked = self._mask_phone(phone)
@@ -204,7 +204,7 @@ class DanceBattle(star.Star):
         try:
             await self.service.submit_captcha(sender, code)
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"图形码没过：{exc}")
+            yield event.plain_result(f"图形码没过：{scrub(exc)}")
             return
         yield event.plain_result("图形码通过，短信已发出。收到后发 /战纪短信码 四位。")
 
@@ -217,7 +217,7 @@ class DanceBattle(star.Star):
         try:
             cred = await self.service.submit_sms(sender, code, origin)
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"登录没成：{exc}")
+            yield event.plain_result(f"登录没成：{scrub(exc)}")
             return
         name = cred.get("name") or ""
         tail = f"（{name}）" if name else ""
@@ -243,7 +243,7 @@ class DanceBattle(star.Star):
         try:
             cred = await self.service.put_token(origin, args[0], args[1])
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"存不下：{exc}")
+            yield event.plain_result(f"存不下：{scrub(exc)}")
             return
         yield event.plain_result(f"凭证已保存（ID {cred['user_id']}），可以用 /mywd 了。")
 
@@ -304,10 +304,10 @@ class DanceBattle(star.Star):
             yield event.plain_result(str(exc))
             return
         except ApiError as exc:
-            yield event.plain_result(f"查不动：{exc}")
+            yield event.plain_result(f"查不动：{scrub(exc)}")
             return
         except Exception as exc:  # noqa: BLE001
-            logger.warning(f"[dancebattle] 个人信息图失败：{type(exc).__name__}: {exc}")
+            logger.warning(f"[dancebattle] 个人信息图失败：{type(exc).__name__}: {scrub(exc)}")
             yield event.plain_result(f"画图失败：{type(exc).__name__}")
             return
         yield event.image_result(str(path))
@@ -325,7 +325,7 @@ class DanceBattle(star.Star):
             yield event.plain_result(str(exc))
             return
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"查不动：{exc}")
+            yield event.plain_result(f"查不动：{scrub(exc)}")
             return
         if not rows:
             yield event.plain_result("最近没有游玩记录。")
@@ -352,10 +352,10 @@ class DanceBattle(star.Star):
             yield event.plain_result(str(exc))
             return
         except ApiError as exc:
-            yield event.plain_result(f"查不动：{exc}")
+            yield event.plain_result(f"查不动：{scrub(exc)}")
             return
         except Exception as exc:  # noqa: BLE001
-            logger.warning(f"[dancebattle] 战力图失败：{type(exc).__name__}: {exc}")
+            logger.warning(f"[dancebattle] 战力图失败：{type(exc).__name__}: {scrub(exc)}")
             yield event.plain_result(f"画图失败：{type(exc).__name__}")
             return
         yield event.image_result(str(path))
@@ -375,7 +375,7 @@ class DanceBattle(star.Star):
             yield event.plain_result(str(exc))
             return
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"查不动：{exc}")
+            yield event.plain_result(f"查不动：{scrub(exc)}")
             return
         if not rows:
             yield event.plain_result("榜单是空的，可能接口变了。")
@@ -412,7 +412,7 @@ class DanceBattle(star.Star):
             yield event.plain_result(str(exc))
             return
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"查不动：{exc}")
+            yield event.plain_result(f"查不动：{scrub(exc)}")
             return
         if not rows:
             tail = f"（{lang}）" if lang else ""
@@ -457,6 +457,6 @@ class DanceBattle(star.Star):
         try:
             text = await self.service.debug(origin, path)
         except Exception as exc:  # noqa: BLE001
-            yield event.plain_result(f"错了：{exc}")
+            yield event.plain_result(f"错了：{scrub(exc)}")
             return
         yield event.plain_result(text)

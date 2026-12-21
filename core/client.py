@@ -20,6 +20,8 @@ from urllib.parse import urlencode
 
 import aiohttp
 
+from .redact import scrub
+
 PRODUCT_CATEGORY = 504
 
 DEFAULT_UA = (
@@ -113,14 +115,14 @@ class WdClient:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise ApiError(f"返回不是 JSON（HTTP {status}）：{text[:120]}") from exc
+            raise ApiError(scrub(f"返回不是 JSON（HTTP {status}）：{text[:120]}")) from exc
         if not isinstance(data, dict):
-            raise ApiError(f"返回结构异常（HTTP {status}）：{text[:120]}")
+            raise ApiError(scrub(f"返回结构异常（HTTP {status}）：{text[:120]}"))
 
         code = data.get("code")
         msg = _flatten(data.get("msg") or data.get("message") or "")
         if code == 401 or msg == "Token Expired":
             raise AuthError("登录已失效，请重新 /战纪登录")
         if status >= 400:
-            raise ApiError(f"HTTP {status}：{msg or text[:120]}")
+            raise ApiError(scrub(f"HTTP {status}：{msg or text[:120]}"))
         return data
