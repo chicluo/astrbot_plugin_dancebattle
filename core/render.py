@@ -87,52 +87,68 @@ def render_profile(card: dict, out_path: Path) -> Path:
     return out_path
 
 
+RATING_WIDTH = 780
+
+
+def _cut(text: str, limit: int) -> str:
+    text = str(text or "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def render_rating(card: dict, out_path: Path) -> Path:
-    """近期战力卡：最高单曲战力 + 前 N 曲目。
-
-    单曲战力已经是玩家级量级（顶峰 ~2200，对齐舞立方 2100），所以不跨曲求和。
-    """
-    items = card.get("items") or []
-    rows = min(len(items), 10)
-    height = 208 + rows * 34 + 44
-    img = Image.new("RGB", (WIDTH, height), BG)
+    """B15 + R15 战力卡：顶部总分，下面左右两栏各 15 行。"""
+    b15 = card.get("b15") or []
+    r15 = card.get("r15") or []
+    lines = max(len(b15), len(r15), 1)
+    row_h = 30
+    head_h = 188
+    height = head_h + lines * row_h + 62
+    img = Image.new("RGB", (RATING_WIDTH, height), BG)
     draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 0, WIDTH, 4], fill=ACCENT)
+    draw.rectangle([0, 0, RATING_WIDTH, 4], fill=ACCENT)
 
-    _text(draw, (32, 30), "近期战力", _font(22), TEXT_DIM)
-    peak = float(card.get("peak", 0) or 0)
-    peak_text = f"{peak:.2f}"
-    _text(draw, (32, 62), peak_text, _font(56, bold=True), ACCENT)
-    _text(draw, (32 + draw.textlength(peak_text, font=_font(56, bold=True)) + 14, 92),
-          card.get("formula") or "(定数+2)×ACC", _font(16), TEXT_DIM)
-    _text(draw, (32, 126), "最高单曲战力", _font(15), TEXT_DIM)
+    _text(draw, (28, 24), "近期战力", _font(20), TEXT_DIM)
 
-    right = card.get("summary") or ""
-    if right:
-        tw = draw.textlength(right, font=_font(16))
-        _text(draw, (WIDTH - 32 - tw, 40), right, _font(16), TEXT_DIM)
+    total_text = f"{float(card.get('total', 0) or 0):.2f}"
+    big = _font(52, bold=True)
+    _text(draw, (28, 52), total_text, big, ACCENT)
+    tw = draw.textlength(total_text, font=big)
+    _text(draw, (28 + tw + 16, 56), "B15 + R15", _font(18), TEXT_DIM)
+    _text(draw, (28, 116),
+          f"B15 {float(card.get('b15_avg', 0) or 0):.2f}"
+          f"   ·   R15 {float(card.get('r15_avg', 0) or 0):.2f}",
+          _font(17), TEXT)
+    _text(draw, (28, 138),
+          card.get("formula") or "单曲 =(定数+2)×ACC，取平均",
+          _font(14), (92, 110, 130))
 
-    y = 158
-    header_font = _font(15)
-    _text(draw, (32, y), "曲目", header_font, TEXT_DIM)
-    _text(draw, (420, y), "难度", header_font, TEXT_DIM)
-    _text(draw, (500, y), "ACC", header_font, TEXT_DIM)
-    _text(draw, (580, y), "战力", header_font, TEXT_DIM)
-    y += 26
+    summary = card.get("summary") or ""
+    if summary:
+        sw = draw.textlength(summary, font=_font(14))
+        _text(draw, (RATING_WIDTH - 28 - sw, 30), summary, _font(14), TEXT_DIM)
 
-    name_font = _font(17)
-    for i, item in enumerate(items[:rows]):
-        if i % 2 == 0:
-            draw.rounded_rectangle([24, y - 4, WIDTH - 24, y + 26], radius=8, fill=BG_SOFT)
-        _text(draw, (32, y), "%2d. %s" % (i + 1, item.get("song", "")), name_font, TEXT)
-        _text(draw, (420, y), item.get("diff", ""), name_font, TEXT_DIM)
-        _text(draw, (500, y), f"{item.get('acc', 0):.2f}%", name_font, TEXT)
-        _text(draw, (580, y), f"{item.get('rating', 0):.2f}", name_font, ACCENT)
-        y += 34
+    col_w = (RATING_WIDTH - 56) // 2
+    for ci, (title, items, color) in enumerate((
+        ("B15 · 最佳", b15, ACCENT),
+        ("R15 · 最近", r15, (150, 220, 160)),
+    )):
+        x = 28 + ci * (col_w + 12)
+        _text(draw, (x, head_h - 24), title, _font(15), color)
+        y = head_h
+        for i, item in enumerate(items[:15]):
+            if i % 2 == 0:
+                draw.rounded_rectangle(
+                    [x - 6, y - 3, x + col_w - 4, y + row_h - 6], radius=7, fill=BG_SOFT
+                )
+            _text(draw, (x + 2, y), f"{i + 1:>2}", _font(13), (92, 110, 130))
+            _text(draw, (x + 30, y), _cut(item.get("song", ""), 13), _font(14), TEXT)
+            _text(draw, (x + 30 + 168, y), item.get("diff", ""), _font(12), TEXT_DIM)
+            _text(draw, (x + col_w - 78, y), f"{item.get('rating', 0):.0f}", _font(14), color)
+            y += row_h
 
     foot = card.get("footer") or ""
     if foot:
-        _text(draw, (32, height - 34), foot, _font(14), (92, 110, 130))
+        _text(draw, (28, height - 30), foot, _font(13), (92, 110, 130))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")

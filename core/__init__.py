@@ -3,7 +3,7 @@
 
 from .client import ApiError, AuthError, WdClient
 from .login import LoginManager
-from .rating import song_rating, summarize
+from .rating import build_b15_r15, song_rating
 from .service import Service
 from .store import Store
 
@@ -14,6 +14,6 @@ __all__ = [
     "Service",
     "Store",
     "WdClient",
+    "build_b15_r15",
     "song_rating",
-    "summarize",
 ]

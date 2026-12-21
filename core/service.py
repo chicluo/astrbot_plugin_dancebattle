@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .client import ApiError, AuthError, WdClient
 from .login import LoginManager
-from .rating import TOP_N, song_rating, summarize
+from .rating import RANK_TAGS, TOP_N, build_b15_r15
 from .render import render_profile
 from .render import render_rating as _render_rating
 from .store import Store
@@ -211,45 +211,33 @@ class Service:
         return await asyncio.to_thread(render_profile, card, out)
 
     async def fetch_rating(self, origin: str, top_n: int = TOP_N) -> dict:
-        """用最近 30 次游玩推「近期战力」。
+        """B15 + R15。
 
-        官方没有战力值，公式是 (定数+2)×ACC；同一首歌多次游玩只取最高。
+        B15 用 ``myselfBattleRank``（每首歌每个难度的个人最好成绩，全量），
+        R15 用 ``getPlayHistory``（最近 30 次游玩）。公式 (定数+2)×ACC，两栏各取平均。
         """
         self._check_cooldown(origin)
         self._mark(origin)
-        data = await self._call(origin, "/user/musicAcademy/getPlayHistory")
-        best: dict[str, dict] = {}
-        for row in as_list(data.get("data")):
-            if not isinstance(row, dict):
+
+        best_body = await self._call(
+            origin, "/user/musicAcademy/myselfBattleRank", query={"tags": RANK_TAGS}
+        )
+        best_rows: list[dict] = []
+        for song in as_list(best_body.get("data")):
+            if not isinstance(song, dict):
                 continue
-            sid = pick(row, "songId")
-            level = pick(row, "level")
-            pct = pick(row, "percentage")
-            if sid is None or level is None or pct is None:
-                continue
-            value = song_rating(level, pct)
-            key = str(sid)
-            if key not in best or value > best[key]["rating"]:
-                try:
-                    acc = float(pct)
-                except (TypeError, ValueError):
-                    acc = 0.0
-                best[key] = {
-                    "song": _short(pick(row, "songName", default="未知曲目"), 16),
-                    "diff": f"{pick(row, 'levelName', default='')} {level}".strip(),
-                    "acc": acc,
-                    "rating": value,
-                }
-        items = list(best.values())
-        stat = summarize(items, top_n)
-        return {
-            "peak": stat["peak"],
-            "avg": stat["avg"],
-            "items": stat["head"],
-            "formula": "(定数+2)×ACC",
-            "summary": f"池 {len(items)} 首 · 前 {len(stat['head'])} 均值 {stat['avg']:.2f}",
-            "footer": "数据源：最近 30 次游玩 · 民间推算，非官方战力",
-        }
+            rows = song.get("list")
+            if isinstance(rows, list):
+                best_rows.extend(r for r in rows if isinstance(r, dict))
+
+        recent_body = await self._call(origin, "/user/musicAcademy/getPlayHistory")
+        recent_rows = as_list(recent_body.get("data"))
+
+        card = build_b15_r15(best_rows, recent_rows, top_n)
+        card["formula"] = "单曲 =(定数+2)×ACC，两栏各取平均"
+        card["summary"] = f"最好成绩 {card['sampled']} 条 · 去重 {card['pool']} 首"
+        card["footer"] = "B15 取自全量最好成绩 · R15 取自最近 30 次游玩 · 民间推算"
+        return card
 
     async def render_rating_image(self, origin: str) -> Path:
         card = await self.fetch_rating(origin)
